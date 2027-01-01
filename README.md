@@ -16,6 +16,10 @@ Developer-targeting supply-chain campaigns (**PolinRider**, **TasksJacker**, **B
 
 **PolinRider Shield defends every layer with zero third-party runtime dependencies** (100% Python 3.9+ standard library).
 
+### Demo
+
+![PolinRider Shield live terminal demo: scan, dry-run clean, quarantine & apply, verify clean, extension scan](assets/demo.gif)
+
 ---
 
 ## Defense Architecture
