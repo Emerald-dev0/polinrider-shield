@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 from polinrider_shield.config import IgnoreRules
@@ -202,6 +204,59 @@ class RulesTest(unittest.TestCase):
         self.assertIn("PR-001", self._rule_ids("src/assets/banner.ts", sig, ignore))
         # Path-level ignore suppresses everything
         self.assertEqual(set(), self._rule_ids("tests/fixtures/sample.js", sig, ignore))
+
+    def test_shieldignore_case_normalisation(self) -> None:
+        ignore = IgnoreRules.from_text("pr-008:src/assets/*\nNpm-002:package.json\n")
+        long_b64 = b"const data = '" + (b"B" * 1600) + b"';\n"
+        self.assertEqual(set(), self._rule_ids("src/assets/banner.ts", long_b64, ignore))
+        pkg_loader = b'{"scripts": {"dev": "vite && node ./public/fonts/lato.woff2"}}'
+        self.assertEqual(set(), self._rule_ids("package.json", pkg_loader, ignore))
+
+    def test_shieldignore_missing_hyphen_warns_and_does_not_suppress(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / ".shieldignore"
+            p.write_text("NPM002:package.json\n", encoding="utf-8")
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                ignore = IgnoreRules.from_file(p)
+        self.assertEqual([], ignore.entries)
+        self.assertIn("unknown rule ID 'NPM002'", stderr.getvalue())
+        pkg_loader = b'{"scripts": {"dev": "vite && node ./public/fonts/lato.woff2"}}'
+        self.assertIn("NPM-002", self._rule_ids("package.json", pkg_loader, ignore))
+
+    def test_shieldignore_unknown_rule_warns_and_does_not_suppress(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / ".shieldignore"
+            p.write_text("FOO-BAR:src/*\n", encoding="utf-8")
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                ignore = IgnoreRules.from_file(p)
+        self.assertEqual([], ignore.entries)
+        self.assertIn("unknown rule ID 'FOO-BAR'", stderr.getvalue())
+        long_b64 = b"const data = '" + (b"B" * 1600) + b"';\n"
+        self.assertIn("PR-008", self._rule_ids("src/entry.js", long_b64, ignore))
+
+    def test_shieldignore_malformed_entry_warns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / ".shieldignore"
+            p.write_text("PR-008:\nPR-008:src/valid.js\n", encoding="utf-8")
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                ignore = IgnoreRules.from_file(p)
+        self.assertEqual([("PR-008", "src/valid.js")], ignore.entries)
+        self.assertIn("has no path pattern", stderr.getvalue())
+
+    def test_shieldignore_ordinary_paths_and_comments_preserved(self) -> None:
+        text = "\n# comment\nsrc/fixtures/*\nC:\\Users\\foo\\bar.js\n"
+        ignore = IgnoreRules.from_text(text)
+        self.assertEqual([(None, "src/fixtures/*"), (None, "C:/Users/foo/bar.js")], ignore.entries)
+
+    def test_shieldignore_invalid_entries_do_not_suppress_unrelated_findings(self) -> None:
+        ignore = IgnoreRules.from_text("NPM002:package.json\nFOO-BAR:src/*\nPR-008:\n")
+        long_b64 = b"const data = '" + (b"B" * 1600) + b"';\n"
+        self.assertIn("PR-008", self._rule_ids("src/entry.js", long_b64, ignore))
+        sig = _join(b"/*C26", b"05*1A*/\n")
+        self.assertIn("PR-001", self._rule_ids("src/entry.js", sig, ignore))
 
     def test_custom_ioc_json_loading(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -7,6 +7,7 @@ import fnmatch
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -318,12 +319,14 @@ class IgnoreRules:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return cls()
-        return cls.from_text(text)
+        return cls.from_text(text, source=str(path))
 
     @classmethod
-    def from_text(cls, text: str) -> IgnoreRules:
+    def from_text(cls, text: str, *, source: str | None = None) -> IgnoreRules:
+        from .rules import RULES
+
         entries: list[tuple[str | None, str]] = []
-        for raw_line in text.splitlines():
+        for line_no, raw_line in enumerate(text.splitlines(), start=1):
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -331,10 +334,28 @@ class IgnoreRules:
             pattern = line
             if ":" in line:
                 maybe_rule, maybe_pat = line.split(":", 1)
-                maybe_rule = maybe_rule.strip().upper()
-                if maybe_rule and all(ch.isalnum() or ch == "-" for ch in maybe_rule) and "-" in maybe_rule:
-                    rule_id = maybe_rule
+                maybe_rule = maybe_rule.strip()
+                upper_rule = maybe_rule.upper()
+                looks_like_rule = (
+                    maybe_rule
+                    and re.fullmatch(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*", maybe_rule)
+                    and (any(ch.isdigit() for ch in maybe_rule) or "-" in maybe_rule)
+                )
+                if looks_like_rule:
+                    if upper_rule not in RULES:
+                        print(
+                            f"WARNING: {source or '.shieldignore'}:{line_no}: unknown rule ID {maybe_rule!r}; entry ignored",
+                            file=sys.stderr,
+                        )
+                        continue
+                    rule_id = upper_rule
                     pattern = maybe_pat.strip()
+                    if not pattern:
+                        print(
+                            f"WARNING: {source or '.shieldignore'}:{line_no}: rule-scoped entry {maybe_rule!r} has no path pattern; entry ignored",
+                            file=sys.stderr,
+                        )
+                        continue
             pattern = normalize_rel_path(pattern)
             if pattern:
                 entries.append((rule_id, pattern))
