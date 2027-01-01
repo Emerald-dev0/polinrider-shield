@@ -142,6 +142,34 @@ class RulesTest(unittest.TestCase):
         npmrc_bad = b"registry=https://registry.npmjs.org/\nonload-script=./evil.js\n"
         self.assertIn("NPM-003", self._rule_ids(".npmrc", npmrc_bad))
 
+    def test_npm002_only_inspects_script_values(self) -> None:
+        # Non-script string fields are never executed by npm and must not trigger NPM-002.
+        pkg_description = json.dumps(
+            {
+                "name": "icons",
+                "description": "node fonts/build.js regenerates the icon font",
+                "scripts": {"build": "tsc"},
+            },
+            indent=2,
+        ).encode("utf-8")
+        self.assertNotIn("NPM-002", self._rule_ids("package.json", pkg_description))
+
+        # Loader still detected when the hidden loader is a real script, including a
+        # command shape that only the broader loader pattern matches.
+        pkg_script_init = json.dumps({"name": "x", "scripts": {"postinstall": "node initialize.js"}}).encode("utf-8")
+        self.assertIn("NPM-002", self._rule_ids("package.json", pkg_script_init))
+        pkg_script_ing = json.dumps({"name": "x", "scripts": {"prepare": "node ingestor.js"}}).encode("utf-8")
+        self.assertIn("NPM-002", self._rule_ids("package.json", pkg_script_ing))
+
+        # Unparseable manifests still get the whole-file fallback, reported exactly once.
+        malformed = b'{"name": "x", "scripts": {"postinstall": "node init.js"'
+        malformed_hits = [f for f in analyze_file("package.json", malformed, self.iocs) if f.rule_id == "NPM-002"]
+        self.assertEqual(1, len(malformed_hits))
+
+        # Malformed manifests without a loader must not produce a false positive.
+        malformed_clean = b'{"name": "x", "scripts": {"dev": "vite"'
+        self.assertNotIn("NPM-002", self._rule_ids("package.json", malformed_clean))
+
     def test_font_masquerade_and_git_lfs(self) -> None:
         fake_woff2 = b"const fs = require('fs'); eval('1+1');"
         self.assertIn("AST-001", self._rule_ids("public/fonts/inter.woff2", fake_woff2))

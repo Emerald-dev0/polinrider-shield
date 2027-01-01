@@ -341,23 +341,26 @@ def _font_has_valid_magic(ext: str, data: bytes) -> bool:
 
 def _check_package_json_scripts(path: str, data: bytes, iocs: IOCBundle) -> list[Finding]:
     findings: list[Finding] = []
-    match = BAD_PKG_LOADER_RE.search(data)
-    if match:
-        findings.append(
-            _make_finding(
-                path,
-                "NPM-002",
-                "package.json script launches a hidden loader file",
-                line=_line_of_offset(data, match.start()),
-            )
-        )
-
     try:
         parsed = json.loads(data.decode("utf-8", errors="replace"))
     except json.JSONDecodeError:
-        return findings
+        parsed = None
     if not isinstance(parsed, dict):
+        # Not a parseable manifest: fall back to whole-file matching so hidden loaders are still reported.
+        match = BAD_PKG_LOADER_RE.search(data)
+        if match:
+            findings.append(
+                _make_finding(
+                    path,
+                    "NPM-002",
+                    "package.json script launches a hidden loader file",
+                    line=_line_of_offset(data, match.start()),
+                )
+            )
         return findings
+
+    # Only `scripts` values are executed by npm. Matching the whole file would also flag
+    # ordinary string fields such as "description", so loader checks run per script value.
     scripts = parsed.get("scripts")
     if not isinstance(scripts, dict):
         return findings
@@ -377,7 +380,8 @@ def _check_package_json_scripts(path: str, data: bytes, iocs: IOCBundle) -> list
                 )
             )
             continue
-        if BAD_PKG_LOADER_CMD_RE.search(cmd):
+        # BAD_PKG_LOADER_RE expects a quoted command start, so match against the JSON-encoded value.
+        if BAD_PKG_LOADER_CMD_RE.search(cmd) or BAD_PKG_LOADER_RE.search(json.dumps(cmd).encode("utf-8")):
             findings.append(
                 _make_finding(
                     path,
